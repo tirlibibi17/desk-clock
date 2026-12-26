@@ -3,3 +3,4 @@ __pycache__/
 build/
 dist/
 *.spec
+desk_clock_version.py

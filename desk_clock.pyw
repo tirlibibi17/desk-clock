@@ -34,6 +34,8 @@ Time zones on Windows need:  pip install tzdata
 Settings are saved in %APPDATA%\\desk_clock.json.
 Run with pythonw (double-click the .pyw) so no console window appears.
 Only one copy runs at a time; "Start with Windows" is in the right-click menu.
+Updates: checked once a day (installed version), or with "Check for updates..."
+in the right-click menu (updater.py).
 
 Preview without Windows:  python desk_clock.pyw --preview clock.png [size] [digital|led-red|led-green|led-amber]
 Self-test (used by CI):   python desk_clock.pyw --selftest [out.png]
@@ -60,10 +62,21 @@ APP_NAME = "Desk Clock"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE = "DeskClock"                  # same value the installer writes
 MUTEX_NAME = "DeskClock_SingleInstance"  # the installer stops the app with taskkill
+REPO = "tirlibibi17/desk-clock"
+INSTALLER_NAME = "DeskClock-Setup-{version}.exe"   # release file name
+
+# desk_clock_version.py is written by the release build (GitHub Actions)
+try:
+    from desk_clock_version import __version__
+except ImportError:
+    __version__ = "dev"
 
 # ---------------------------------------------------------------- settings
 CONFIG_PATH = os.path.join(
     os.environ.get("APPDATA", os.path.expanduser("~")), "desk_clock.json"
+)
+UPDATE_STATE_PATH = os.path.join(          # date of the last automatic update check
+    os.environ.get("APPDATA", os.path.expanduser("~")), "desk_clock_update.json"
 )
 DEFAULTS = {
     "x": None,          # None = top-right corner on first run
@@ -743,6 +756,9 @@ def selftest(out=None):
     """Renders every style in another time zone. Exit code 0 = OK.
     CI runs it on the built .exe to check that Pillow and tzdata are bundled."""
     t = time.time()
+    from updater import parse_version         # raises if the updater is missing
+    if parse_version("v1.2.3") != (1, 2, 3):
+        raise RuntimeError("updater.parse_version is broken")
     get_zone("Asia/Tokyo")                    # raises if tzdata is missing
     tokyo = datetime.fromtimestamp(t, get_zone("Asia/Tokyo")).utcoffset()
     if tokyo is None or tokyo.total_seconds() != 9 * 3600:
@@ -783,6 +799,11 @@ class App:
         for cfg in load_config():
             self.clocks.append(ClockWindow(self, cfg))
         threading.Thread(target=hotkey_listener, args=(self.events,), daemon=True).start()
+        from updater import Updater
+        # quit_app goes through the event queue: the updater runs in a thread
+        self.updater = Updater(APP_NAME, REPO, __version__, INSTALLER_NAME,
+                               UPDATE_STATE_PATH, lambda: self.events.put("quit"))
+        self.updater.start_daily_check()
         self.poll_events()
         self.poll_ctrl()
         self.keep_on_top()
@@ -1185,6 +1206,8 @@ class ClockWindow:
                           command=lambda: set_autostart(self.var_autostart.get()))
         m.add_separator()
         m.add_command(label="Lock all  (Esc)", command=lambda: self.app.set_edit(False))
+        m.add_command(label=f"Check for updates...  ({__version__})",
+                      command=self.app.updater.check_in_background)
         m.add_command(label="Quit", command=self.app.quit)
         self.menu = m
 
