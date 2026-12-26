@@ -94,6 +94,14 @@ needed):
 
 The *Source code* archives on each release are added by GitHub automatically.
 
+Each release lists its changes, taken from the commit history, then the
+changes of every earlier release of the same major version
+(`tools/release_notes.py`). There is no need to click *Generate release
+notes* when publishing: the *Release notes* workflow fills the text in.
+Anything written by hand on the release page is kept under *Notes*. To
+refresh an existing release: *Actions* > *Release notes* > *Run workflow*,
+with its tag.
+
 ## Run from source
 
 Requirements: Windows 10 or 11, Python 3.9+.
