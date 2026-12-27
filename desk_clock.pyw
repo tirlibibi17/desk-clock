@@ -34,7 +34,7 @@ Time zones on Windows need:  pip install tzdata
 Settings are saved in %APPDATA%\\desk_clock.json.
 Run with pythonw (double-click the .pyw) so no console window appears.
 Only one copy runs at a time; "Start with Windows" is in the right-click menu.
-Updates: checked once a day (installed version), or with "Check for updates..."
+Updates: checked at startup and once a day (installed version), or with "Check for updates..."
 in the right-click menu (updater.py).
 
 Preview without Windows:  python desk_clock.pyw --preview clock.png [size] [digital|led-red|led-green|led-amber]
@@ -803,7 +803,7 @@ class App:
         # quit_app goes through the event queue: the updater runs in a thread
         self.updater = Updater(APP_NAME, REPO, __version__, INSTALLER_NAME,
                                UPDATE_STATE_PATH, lambda: self.events.put("quit"))
-        self.updater.start_daily_check()
+        self.updater.start_daily_check(on_start=True)
         self.poll_events()
         self.poll_ctrl()
         self.keep_on_top()
