@@ -4,3 +4,5 @@ build/
 dist/
 *.spec
 desk_clock_version.py
+smoketest-errors.txt
+selftest-*.png

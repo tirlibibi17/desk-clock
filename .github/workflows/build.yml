@@ -53,6 +53,17 @@ jobs:
           python -m py_compile desk_clock.pyw
           python desk_clock.pyw --selftest selftest-script.png
 
+      - name: Smoke-test the script (starts the real app)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath python -ArgumentList "desk_clock.pyw", "--smoketest" -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error "smoke test hung (a dialog may be open)"; exit 1 }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path smoketest-errors.txt) { Get-Content smoketest-errors.txt }
+            Write-Error "desk_clock.pyw --smoketest failed ($($p.ExitCode))"; exit 1
+          }
+          Write-Host "Script smoke test passed"
+
       - name: Build exe
         # tzdata's zone files are data, not code: --collect-data bundles them,
         # otherwise every time zone falls back to local time in the exe.
@@ -69,6 +80,18 @@ jobs:
           if ($p.ExitCode -ne 0) { Write-Error "DeskClock.exe --selftest failed ($($p.ExitCode))"; exit 1 }
           if (-not (Test-Path selftest-exe.png)) { Write-Error "no self-test image"; exit 1 }
           Write-Host "Self-test passed"
+
+      - name: Smoke-test the exe (starts the real app)
+        shell: pwsh
+        run: |
+          Remove-Item smoketest-errors.txt -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath dist\DeskClock.exe -ArgumentList "--smoketest" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error "smoke test hung (a dialog may be open)"; exit 1 }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path smoketest-errors.txt) { Get-Content smoketest-errors.txt }
+            Write-Error "DeskClock.exe --smoketest failed ($($p.ExitCode))"; exit 1
+          }
+          Write-Host "Exe smoke test passed"
 
       - name: Build installer
         shell: pwsh

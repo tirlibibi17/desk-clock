@@ -39,6 +39,7 @@ in the right-click menu (updater.py).
 
 Preview without Windows:  python desk_clock.pyw --preview clock.png [size] [digital|led-red|led-green|led-amber]
 Self-test (used by CI):   python desk_clock.pyw --selftest [out.png]
+Smoke test (used by CI):  python desk_clock.pyw --smoketest   (starts the app ~3 s)
 
 https://github.com/tirlibibi17/desk-clock  (MIT license)
 """
@@ -50,6 +51,7 @@ import queue
 import sys
 import threading
 import time
+import traceback
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
@@ -782,7 +784,7 @@ def selftest(out=None):
 class App:
     """Owns the hidden Tk root, the global hotkeys and all clock windows."""
 
-    def __init__(self):
+    def __init__(self, smoke=False):
         import tkinter as tk
         self.tk = tk
         self.root = tk.Tk()
@@ -795,15 +797,22 @@ class App:
                 pass
         self.events = queue.Queue()
         self.edit = False
-        self.clocks = []
-        for cfg in load_config():
-            self.clocks.append(ClockWindow(self, cfg))
-        threading.Thread(target=hotkey_listener, args=(self.events,), daemon=True).start()
+        self.smoke = smoke
+        self.errors = []
+        if smoke:                             # record errors from Tk callbacks
+            self.root.report_callback_exception = \
+                lambda *exc: self.errors.append("".join(traceback.format_exception(*exc)))
+        # Created before the clocks: their menus refer to it
         from updater import Updater
         # quit_app goes through the event queue: the updater runs in a thread
         self.updater = Updater(APP_NAME, REPO, __version__, INSTALLER_NAME,
                                UPDATE_STATE_PATH, lambda: self.events.put("quit"))
-        self.updater.start_daily_check(on_start=True)
+        self.clocks = []
+        for cfg in load_config():
+            self.clocks.append(ClockWindow(self, cfg))
+        threading.Thread(target=hotkey_listener, args=(self.events,), daemon=True).start()
+        if not smoke:                         # no network calls or dialogs in CI
+            self.updater.start_daily_check(on_start=True)
         self.poll_events()
         self.poll_ctrl()
         self.keep_on_top()
@@ -873,7 +882,7 @@ class App:
                     for c in self.targets():
                         cur = c.cfg["style"]
                         c.set_style(order[(order.index(cur) + 1) % 3] if cur in order else "analog")
-                elif ev == "hotkey_error":
+                elif ev == "hotkey_error" and not self.smoke:
                     from tkinter import messagebox
                     messagebox.showwarning(
                         "Desk clock",
@@ -1207,7 +1216,7 @@ class ClockWindow:
         m.add_separator()
         m.add_command(label="Lock all  (Esc)", command=lambda: self.app.set_edit(False))
         m.add_command(label=f"Check for updates...  ({__version__})",
-                      command=self.app.updater.check_in_background)
+                      command=lambda: self.app.updater.check_in_background())
         m.add_command(label="Quit", command=self.app.quit)
         self.menu = m
 
@@ -1253,6 +1262,58 @@ def run_app():
         kernel32.CloseHandle(mutex)
 
 
+def smoketest():
+    """Starts the real app for a few seconds with a throwaway settings file,
+    exercises styles, edit mode, a second clock and the menus, then quits.
+    Exit code 0 = OK. CI runs it on the built .exe: --selftest only draws
+    the clocks and missed a crash in App.__init__."""
+    global CONFIG_PATH, UPDATE_STATE_PATH
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="deskclock-smoke-")
+    CONFIG_PATH = os.path.join(tmp, "desk_clock.json")
+    UPDATE_STATE_PATH = os.path.join(tmp, "desk_clock_update.json")
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+    app = App(smoke=True)
+
+    def exercise():
+        c = app.clocks[0]
+        for style in ("digital", "led", "analog"):
+            c.set_style(style)
+        c.resize(+20)
+        c.set_timezone("Asia/Tokyo")
+        app.set_edit(True)
+        app.set_edit(False)
+        app.add_clock(c)
+        for clock in app.clocks:
+            clock.present()
+            if not clock.menu.index("end"):
+                raise RuntimeError("empty menu")
+        app.remove_clock(app.clocks[-1])
+
+    def step():
+        try:
+            exercise()
+        except Exception:
+            app.errors.append(traceback.format_exc())
+        app.root.after(1500, app.quit)
+
+    app.root.after(1000, step)
+    app.run()
+    if not os.path.exists(CONFIG_PATH):
+        app.errors.append("settings file was not written")
+    if app.errors:
+        log = os.path.join(os.getcwd(), "smoketest-errors.txt")
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("\n\n".join(app.errors))
+        if sys.stderr:
+            print("\n\n".join(app.errors), file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if len(args) >= 2 and args[0] == "--preview":
@@ -1271,6 +1332,13 @@ if __name__ == "__main__":
         except Exception as err:
             if sys.stderr:
                 print(f"selftest failed: {err!r}", file=sys.stderr)
+            sys.exit(1)
+    elif args and args[0] == "--smoketest":
+        try:
+            sys.exit(smoketest())
+        except Exception:
+            with open("smoketest-errors.txt", "w", encoding="utf-8") as f:
+                f.write(traceback.format_exc())
             sys.exit(1)
     elif not IS_WIN:
         sys.exit("desk_clock needs Windows (use --preview out.png to render an image).")
