@@ -1,2 +1,4 @@
 pillow>=10.1
 tzdata>=2024.1
+# shared updater, pinned by commit: https://github.com/tirlibibi17/app-updater
+app-updater @ https://github.com/tirlibibi17/app-updater/archive/2f0e54e3c2efa3e60efae1c814cf7b2028ddaab3.zip
